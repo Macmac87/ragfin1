@@ -47,8 +47,10 @@ class RAGFin1Engine:
         self.test_mode = test_mode
         
         # Anthropic Claude client
+        api_key_to_use = anthropic_api_key or os.getenv('ANTHROPIC_API_KEY')
+        print(f"DEBUG: Using API key: {api_key_to_use[:20]}..." if api_key_to_use else "DEBUG: NO API KEY")
         self.claude = anthropic.Anthropic(
-            api_key=anthropic_api_key or os.getenv('ANTHROPIC_API_KEY')
+            api_key=api_key_to_use
         )
         self.model = "claude-sonnet-4-20250514"
         
@@ -248,24 +250,23 @@ class RAGFin1Engine:
     def _get_providers_for_corridor(
         self,
         origin: str,
-        destination: str
+        destination: str,
+        amount: float = 500.0
     ) -> List[Dict]:
-        """
-        Get providers that support a specific corridor
+        """Get providers for a corridor from database"""
+        import sys
+        import os
+        sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        from ragfin1_db import RAGFIN1Database
         
-        Args:
-            origin: Origin country code (e.g., 'USA')
-            destination: Destination country code (e.g., 'MEX')
-            
-        Returns:
-            List of provider dictionaries
-        """
-        
-        if self.test_mode or not self.db_conn:
-            return [
-                {'name': 'Wise', 'rating': 4.8, 'type': 'fintech'},
-                {'name': 'Western Union', 'rating': 4.2, 'type': 'money_transfer'},
-            ]
+        try:
+            db = RAGFIN1Database()
+            providers = db.compare_providers(origin, destination, amount)
+            db.close()
+            return providers if providers else []
+        except Exception as e:
+            print(f"Error getting providers: {e}")
+            return []
         
         try:
             with self.db_conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -462,7 +463,7 @@ Provide a helpful, accurate response based on the context above. Include specifi
             if data.get('providers'):
                 parts.append("\n## Available Providers:")
                 for p in data['providers'][:10]:
-                    parts.append(f"- {p['name']} (Rating: {p.get('rating', 'N/A')})")
+                    parts.append(f"- {p.get('provider', p.get('name', 'Unknown'))} (Rating: {p.get('rating', 'N/A')})")
             
             if data.get('corridor_stats'):
                 stats = data['corridor_stats']
@@ -676,7 +677,7 @@ Be concise but thorough. Use USD for all calculations unless specified otherwise
             providers_lower = [p.lower() for p in providers]
             all_providers = [
                 p for p in all_providers 
-                if p['name'].lower() in providers_lower
+                if p.get('provider', p.get('name', 'Unknown')).lower() in providers_lower
             ]
             fees_data = [
                 f for f in fees_data 
@@ -706,7 +707,7 @@ Be concise but thorough. Use USD for all calculations unless specified otherwise
                 'recipient_receives': round(recipient_amount, 2),
                 'delivery_time': f"{fee['delivery_time_hours']//24} days" if fee['delivery_time_hours'] >= 24 else f"{fee['delivery_time_hours']} hours",
                 'delivery_methods': fee.get('delivery_methods', []),
-                'rating': next((p['rating'] for p in all_providers if p['name'] == fee['provider']), None)
+                'rating': next((p['rating'] for p in all_providers if p.get('provider', p.get('name', 'Unknown')) == fee['provider']), None)
             })
         
         # Sort by recipient receives (best first)
@@ -758,3 +759,7 @@ if __name__ == "__main__":
     )
     
     print(json.dumps(comparison, indent=2))
+
+
+
+

@@ -10,13 +10,17 @@ from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 import os
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
 import hashlib
 import time
 
 # Import core engine
 import sys
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from core.rag_engine_groq import RAGFin1Engine
+from core.rag_engine import RAGFin1Engine
 
 
 # Pydantic models for API
@@ -109,8 +113,10 @@ async def startup_event():
     # Check if in test mode
     test_mode = os.getenv('TEST_MODE', 'false').lower() == 'true'
     
+    api_key = os.getenv('ANTHROPIC_API_KEY')
+    print(f"DEBUG main.py: API key from env: {api_key[:20] if api_key else 'NONE'}...")
     rag_engine = RAGFin1Engine(
-        groq_api_key=os.getenv('GROQ_API_KEY'),
+        anthropic_api_key=os.getenv('ANTHROPIC_API_KEY'),
         pinecone_api_key=os.getenv('PINECONE_API_KEY'),
         database_url=os.getenv('DATABASE_URL'),
         redis_url=os.getenv('REDIS_URL'),
@@ -525,6 +531,58 @@ async def global_exception_handler(request: Request, exc: Exception):
         }
     )
 
+@app.post("/api/v1/direct")
+async def direct_query(
+    origin: str,
+    destination: str,
+    amount: float = 500.0
+):
+    """
+    Direct database query without LLM processing
+    Returns raw corridor data
+    """
+    try:
+        import sys
+        sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        from ragfin1_db import RAGFIN1Database
+        
+        db = RAGFIN1Database()
+        latest = db.get_latest_corridor("Western Union", origin, destination)
+        db.close()
+        
+        if not latest:
+            return {
+                "success": False,
+                "error": f"No data found for {origin} → {destination}",
+                "available_corridors": [
+                    "US → MX",
+                    "US → VE", 
+                    "US → CO",
+                    "US → PE",
+                    "US → BR"
+                ]
+            }
+        
+        return {
+            "success": True,
+            "provider": latest["provider"],
+            "corridor": f"{origin} → {destination}",
+            "send_amount": latest["send_amount"],
+            "fee": latest["fee"],
+            "exchange_rate": latest["exchange_rate"],
+            "total_cost": latest["total_cost"],
+            "recipient_receives": latest["recipient_receives"],
+            "estimated_delivery": latest["estimated_delivery"],
+            "timestamp": latest["timestamp"],
+            "note": "Real data from RAGFIN1 database - Direct query (no LLM)"
+        }
+        
+    except Exception as e:
+        return {
+            "success": False,
+            "error": str(e)
+        }
+
 
 if __name__ == "__main__":
     import uvicorn
@@ -546,3 +604,5 @@ if __name__ == "__main__":
         port=port,
         reload=os.getenv('ENV') == 'development'
     )
+
+
